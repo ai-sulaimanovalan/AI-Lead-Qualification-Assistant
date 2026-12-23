@@ -9,34 +9,50 @@ const {
 const { notifyManager } = require("./notifications");
 const { analyzeLead } = require("./ai");
 
+const MAX_NOTIFICATION_ATTEMPTS = 5;
+
 let isProcessing = false;
 
 async function processPendingNotifications(bot) {
   const leads = getPendingNotifications();
 
   for (const lead of leads) {
+    if (lead.notification.attempts >= MAX_NOTIFICATION_ATTEMPTS) {
+      updateNotification(lead.id, {
+        status: "failed",
+        nextAttemptAt: null,
+        lastError: "Retry limit reached"
+      });
+
+      continue;
+    }
+
     const attempts = lead.notification.attempts + 1;
 
     try {
       await notifyManager(bot, lead, lead.analysis);
 
     } catch (error) {
+      const exhausted = attempts >= MAX_NOTIFICATION_ATTEMPTS;
+
       const delay = Math.min(
         10000 * 2 ** Math.min(attempts - 1, 5),
         300000
       );
 
       updateNotification(lead.id, {
-        status: "pending",
+        status: exhausted ? "failed" : "pending",
         attempts: attempts,
-        nextAttemptAt: Date.now() + delay,
+        nextAttemptAt: exhausted
+          ? null
+          : Date.now() + delay,
         lastError: String(error.code || error.name)
       });
 
       console.log(
-        "Notification retry scheduled:",
-        delay / 1000,
-        "seconds"
+        exhausted
+          ? "Notification retry limit reached!"
+          : "Notification retry scheduled: " + delay / 1000 + " seconds"
       );
 
       continue;
